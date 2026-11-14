@@ -38,6 +38,9 @@ public class Contract
     public long? HandoverConfirmedBy { get; set; }
     public DateOnly? ActualOccupancyEndDate { get; set; }
 
+    // Theo dõi gửi nhắc nhở hết hạn hợp đồng (Tránh gửi lặp lại)
+    public DateTimeOffset? LastExpirationReminderSentAt { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset UpdatedAt { get; set; } = DateTimeOffset.UtcNow;
 
@@ -244,8 +247,8 @@ public class Contract
         DocumentSnapshot = documentSnapshot;
         DocumentGeneratedAt = now;
         Status = ContractStatus.PendingSignature;
-        SignatureExpiresAt = signatureExpiresAt;
-        HandoverDueAt = handoverDueAt ?? new DateTimeOffset(EndDate.ToDateTime(new TimeOnly(12, 0)), TimeSpan.FromHours(7));
+        SignatureExpiresAt = signatureExpiresAt.ToUniversalTime();
+        HandoverDueAt = (handoverDueAt ?? new DateTimeOffset(EndDate.ToDateTime(new TimeOnly(12, 0)), TimeSpan.FromHours(7))).ToUniversalTime();
         UpdatedAt = now;
 
         return Result.Success();
@@ -268,8 +271,8 @@ public class Contract
         }
 
         Status = ContractStatus.PendingSignature;
-        SignatureExpiresAt = signatureExpiresAt;
-        HandoverDueAt = handoverDueAt ?? new DateTimeOffset(EndDate.ToDateTime(new TimeOnly(12, 0)), TimeSpan.FromHours(7));
+        SignatureExpiresAt = signatureExpiresAt.ToUniversalTime();
+        HandoverDueAt = (handoverDueAt ?? new DateTimeOffset(EndDate.ToDateTime(new TimeOnly(12, 0)), TimeSpan.FromHours(7))).ToUniversalTime();
         UpdatedAt = now;
 
         return Result.Success();
@@ -305,7 +308,7 @@ public class Contract
             return Result.Failure(LeasingErrors.DocumentHashMismatch);
         }
 
-        LandlordSignedAt = signedAt;
+        LandlordSignedAt = signedAt.ToUniversalTime();
         SignedDocumentHash = documentHash.Trim();
         UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -348,7 +351,7 @@ public class Contract
             return Result.Failure(LeasingErrors.DocumentHashMismatch);
         }
 
-        TenantSignedAt = signedAt;
+        TenantSignedAt = signedAt.ToUniversalTime();
         SignedDocumentHash = documentHash.Trim();
         UpdatedAt = DateTimeOffset.UtcNow;
 
@@ -505,7 +508,7 @@ public class Contract
         }
 
         HandoverConfirmedBy = confirmedByLandlordId;
-        HandoverConfirmedAt = confirmedAt;
+        HandoverConfirmedAt = confirmedAt.ToUniversalTime();
         ActualOccupancyEndDate = actualOccupancyEndDate;
 
         // Nếu là hợp đồng hết hạn bình thường -> COMPLETED. Nếu là TERMINATED -> Giữ nguyên TERMINATED để bảo lưu lịch sử chấm dứt sớm
@@ -536,9 +539,18 @@ public class Contract
         }
 
         Status = ContractStatus.Terminated;
-        UpdatedAt = terminatedAt;
+        UpdatedAt = terminatedAt.ToUniversalTime();
 
         return Result.Success();
+    }
+
+    /// <summary>
+    /// Đánh dấu mốc thời gian đã gửi thông báo nhắc hết hạn hợp đồng để tránh gửi trùng lặp
+    /// </summary>
+    public void MarkExpirationReminderSent(DateTimeOffset sentAt)
+    {
+        LastExpirationReminderSentAt = sentAt.ToUniversalTime();
+        UpdatedAt = DateTimeOffset.UtcNow;
     }
 
     // ==========================================================================================
