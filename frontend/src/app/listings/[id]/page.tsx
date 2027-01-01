@@ -24,6 +24,7 @@ import { useAuth } from "@/features/auth/AuthContext";
 import { useFavorites } from "@/features/favorites/FavoritesContext";
 import { useToast } from "@/components/Toast";
 import { Badge } from "@/components/Badge";
+import { HomeMatchMascot } from "@/components/HomeMatchMascot";
 import { ErrorState, Skeleton } from "@/components/FeedbackStates";
 import { ListingMedia } from "@/features/listings/ListingMedia";
 import {
@@ -36,6 +37,8 @@ import {
 } from "@/features/listings/ListingDetailModals";
 import {
   AlertTriangle,
+  Info,
+  Loader2,
   ArrowLeft,
   Building2,
   Bus,
@@ -132,6 +135,7 @@ export default function ListingDetailPage() {
   const { user, role, isLoading: authLoading } = useAuth();
   const { savedIds } = useFavorites();
   const isLandlord = role === "Landlord" || user?.role === "Landlord";
+  const isAdmin = role === "Admin" || user?.role === "Admin";
   const { showToast } = useToast();
 
   const [listing, setListing] = useState<PropertyListing | null>(null);
@@ -142,6 +146,18 @@ export default function ListingDetailPage() {
   const [activeImageIndex, setActiveImageIndex] = useState(0);
   const [isFav, setIsFav] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [showPriceAssistant, setShowPriceAssistant] = useState(false);
+  const [showModelInfo, setShowModelInfo] = useState(false);
+  const [analyzingPrice, setAnalyzingPrice] = useState(false);
+  const [analysisStep, setAnalysisStep] = useState(0);
+  const [priceBenchmark, setPriceBenchmark] = useState<{
+    p10: number;
+    p50: number;
+    p90: number;
+    factors: { label: string; impactVnd: number }[];
+    warnings: string[];
+    modelVersion: string;
+  } | null>(null);
 
   // Booking Modal
   const [isBookingOpen, setIsBookingOpen] = useState(false);
@@ -936,6 +952,194 @@ export default function ListingDetailPage() {
                 <p className="text-xs text-ink-muted">Chưa có thông tin tiện ích.</p>
               )}
             </div>
+
+            {/* Định khoảng giá thuê cùng trợ lý HomeMatch (chỉ hiển thị cho người thuê / khách) */}
+            {!isLandlord && !isAdmin && (
+            <div className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-indigo-50/90 via-blue-50/70 to-white border border-indigo-200/80 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5">
+                  <HomeMatchMascot
+                    mood={analyzingPrice ? "thinking" : showPriceAssistant && priceBenchmark ? "happy" : "idle"}
+                    size={42}
+                  />
+                  <h3 className="text-xs sm:text-sm font-bold text-indigo-950">
+                    Định khoảng giá thuê cùng trợ lý HomeMatch
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setShowModelInfo((prev) => !prev)}
+                    title="Tìm hiểu về trợ lý định giá HomeMatch"
+                    className="w-5 h-5 rounded-full bg-indigo-100 hover:bg-indigo-200 text-indigo-700 flex items-center justify-center transition-colors"
+                  >
+                    <Info className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2.5">
+                  {showPriceAssistant && !analyzingPrice && priceBenchmark && (() => {
+                    const p = listing.price;
+                    if (p < priceBenchmark.p10) {
+                      return (
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold animate-in fade-in duration-300">
+                          Rẻ hơn mặt bằng khu vực
+                        </span>
+                      );
+                    }
+                    if (p > priceBenchmark.p90) {
+                      return (
+                        <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-[11px] font-bold animate-in fade-in duration-300">
+                          Cao hơn mặt bằng khu vực
+                        </span>
+                      );
+                    }
+                    return (
+                      <span className="px-2.5 py-1 rounded-full bg-blue-100 text-blue-800 text-[11px] font-bold animate-in fade-in duration-300">
+                        Hợp lý với thị trường
+                      </span>
+                    );
+                  })()}
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={showPriceAssistant}
+                    disabled={analyzingPrice}
+                    onClick={async () => {
+                      if (showPriceAssistant) {
+                        setShowPriceAssistant(false);
+                        setAnalyzingPrice(false);
+                        return;
+                      }
+                      setShowPriceAssistant(true);
+                      setAnalyzingPrice(true);
+                      setAnalysisStep(0);
+                      const t1 = setTimeout(() => setAnalysisStep(1), 400);
+                      const t2 = setTimeout(() => setAnalysisStep(2), 850);
+                      try {
+                        const waitMin = new Promise((resolve) => setTimeout(resolve, 1300));
+                        if (!priceBenchmark && !isPreview && numericId > 0) {
+                          const [bRes] = await Promise.all([
+                            listingsApi.getListingPriceBenchmark(numericId).catch(() => null),
+                            waitMin,
+                          ]);
+                          if (bRes && bRes.isSuccess && bRes.data) {
+                            setPriceBenchmark(bRes.data);
+                          }
+                        } else {
+                          await waitMin;
+                        }
+                      } finally {
+                        clearTimeout(t1);
+                        clearTimeout(t2);
+                        setAnalyzingPrice(false);
+                      }
+                    }}
+                    className={cn(
+                      "inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-bold border transition-all duration-300",
+                      showPriceAssistant
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                        : "bg-white text-slate-600 border-slate-300 hover:bg-slate-50"
+                    )}
+                  >
+                    {analyzingPrice ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <span
+                        className={cn(
+                          "w-2 h-2 rounded-full transition-colors duration-300",
+                          showPriceAssistant ? "bg-emerald-300" : "bg-slate-400"
+                        )}
+                      />
+                    )}
+                    <span>
+                      {analyzingPrice ? "Đang phân tích..." : showPriceAssistant ? "Đang bật" : "Đã tắt"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {showModelInfo && (
+                <div className="p-3 rounded-xl bg-white/95 border border-indigo-200 text-xs text-slate-600 leading-relaxed space-y-1 animate-in fade-in duration-200">
+                  <div className="font-bold text-indigo-950">Trợ lý định giá HomeMatch hoạt động thế nào?</div>
+                  <p>
+                    Mô hình trí tuệ nhân tạo của HomeMatch được huấn luyện từ hơn{" "}
+                    <strong>26.000 tin cho thuê thực tế</strong> tại Hà Nội và TP.HCM. Hệ thống phân tích diện tích,
+                    vị trí tọa độ, quận/phường, loại phòng, tiện ích đi kèm và giá các phòng lân cận trong bán kính
+                    gần để ước lượng khoảng giá thị trường hợp lý, giúp bạn tham khảo khách quan trước khi thuê.
+                  </p>
+                </div>
+              )}
+
+              {showPriceAssistant && analyzingPrice && (
+                <div className="p-4 rounded-xl bg-white/90 border border-indigo-100 space-y-3 animate-in fade-in duration-200">
+                  <div className="flex items-center gap-3 text-xs font-bold text-indigo-700">
+                    <HomeMatchMascot mood="thinking" size={34} />
+                    <Loader2 className="w-4 h-4 animate-spin text-indigo-600 shrink-0" />
+                    <span>
+                      {analysisStep === 0 && "Đang thu thập & xử lý dữ liệu phòng..."}
+                      {analysisStep === 1 && "Đang đối chiếu dữ liệu khu vực lân cận..."}
+                      {analysisStep >= 2 && "Đang tổng hợp khoảng giá đề xuất..."}
+                    </span>
+                  </div>
+                  <div className="w-full h-1.5 bg-indigo-100 rounded-full overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-indigo-500 to-blue-600 rounded-full transition-all duration-500 ease-out"
+                      style={{ width: analysisStep === 0 ? "32%" : analysisStep === 1 ? "68%" : "95%" }}
+                    />
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                    <div className="h-14 rounded-xl bg-indigo-100 animate-pulse" />
+                    <div className="h-14 rounded-xl bg-slate-100 animate-pulse" />
+                  </div>
+                </div>
+              )}
+
+              {showPriceAssistant && !analyzingPrice && (
+                priceBenchmark ? (
+                  <div className="space-y-3 animate-in fade-in duration-300">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      <div className="p-3 rounded-xl bg-white border border-indigo-100">
+                        <span className="text-slate-400 block text-[11px]">Khoảng giá từ</span>
+                        <span className="font-bold text-slate-800 text-sm">
+                          {priceBenchmark.p10.toLocaleString()}đ
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-indigo-600 text-white">
+                        <span className="text-indigo-100 block text-[11px]">Mức giá phổ biến đề xuất</span>
+                        <span className="font-black text-sm">
+                          {priceBenchmark.p50.toLocaleString()}đ
+                        </span>
+                      </div>
+                      <div className="p-3 rounded-xl bg-white border border-indigo-100">
+                        <span className="text-slate-400 block text-[11px]">Đến mức giá</span>
+                        <span className="font-bold text-slate-800 text-sm">
+                          {priceBenchmark.p90.toLocaleString()}đ
+                        </span>
+                      </div>
+                    </div>
+
+                    {priceBenchmark.factors.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {priceBenchmark.factors.map((f, i) => (
+                          <span
+                            key={i}
+                            className="px-2.5 py-1 rounded-lg bg-white border border-indigo-100 text-[11px] font-medium text-slate-700"
+                          >
+                            {f.label} ({f.impactVnd >= 0 ? "+" : ""}{(f.impactVnd / 1000).toLocaleString()}k)
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    Chưa có dữ liệu ước lượng khoảng giá cho khu vực của phòng này.
+                  </p>
+                )
+              )}
+            </div>
+            )}
 
             {/* Lazy-Loaded Map Location Section */}
             {hasValidCoordinates && (
